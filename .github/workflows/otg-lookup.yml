@@ -15,25 +15,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install dependencies and apktool
+      - name: Install dependencies, apktool, and jadx
         run: |
-          set -e
+          set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq default-jre-headless jadx jq curl python3-pip zip unzip
+          sudo apt-get install -y -qq default-jre-headless jq curl python3-pip zip unzip
           pip install -q --break-system-packages gdown
 
-          APKTOOL_JAR=$(curl -s https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
-            | jq -r '.assets[] | select(.name | test("^apktool_.*\\.jar$")) | .browser_download_url' | head -n 1)
-          [ -n "$APKTOOL_JAR" ] || APKTOOL_JAR="https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_2.9.3.jar"
+          # Install apktool from latest GitHub release
+          APKTOOL_JAR=$(curl -fsSL https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
+            | jq -r '.assets[] | select(.name | test("^apktool_.*\\.jar$")) | .browser_download_url' \
+            | head -n 1)
           curl -fsSL "$APKTOOL_JAR" -o apktool.jar
           printf '#!/bin/sh\nexec java -jar "%s/apktool.jar" "$@"\n' "$PWD" | sudo tee /usr/local/bin/apktool >/dev/null
           sudo chmod +x /usr/local/bin/apktool
+
+          # Install jadx CLI from skylot/jadx GitHub release zip
+          JADX_ZIP=$(curl -fsSL https://api.github.com/repos/skylot/jadx/releases/latest \
+            | jq -r '.assets[] | select(.name | test("^jadx-[0-9]+\\.[0-9]+\\.[0-9]+\\.zip$")) | .browser_download_url' \
+            | head -n 1)
+          curl -fsSL "$JADX_ZIP" -o jadx.zip
+          mkdir -p /opt/jadx
+          unzip -q jadx.zip -d /opt/jadx
+          chmod +x /opt/jadx/bin/jadx
+          sudo ln -sf /opt/jadx/bin/jadx /usr/local/bin/jadx
+          jadx --version
 
       - name: Download Settings_10.apk from Google Drive
         env:
           GDRIVE_FILE_ID: ${{ secrets.GDRIVE_FILE_ID }}
         run: |
-          set -e
+          set -euo pipefail
           mkdir -p input
           gdown --fuzzy "https://drive.google.com/uc?id=${GDRIVE_FILE_ID}" -O input/Settings_10.apk
           ls -lh input/Settings_10.apk
