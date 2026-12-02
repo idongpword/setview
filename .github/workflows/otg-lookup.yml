@@ -22,7 +22,6 @@ jobs:
           sudo apt-get install -y -qq default-jre-headless jq curl python3-pip zip unzip
           pip install -q --break-system-packages gdown
 
-          # Install apktool from latest GitHub release
           APKTOOL_JAR=$(curl -fsSL https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
             | jq -r '.assets[] | select(.name | test("^apktool_.*\\.jar$")) | .browser_download_url' \
             | head -n 1)
@@ -30,7 +29,6 @@ jobs:
           printf '#!/bin/sh\nexec java -jar "%s/apktool.jar" "$@"\n' "$PWD" | sudo tee /usr/local/bin/apktool >/dev/null
           sudo chmod +x /usr/local/bin/apktool
 
-          # Install jadx CLI from skylot/jadx GitHub release zip
           JADX_ZIP=$(curl -fsSL https://api.github.com/repos/skylot/jadx/releases/latest \
             | jq -r '.assets[] | select(.name | test("^jadx-[0-9]+\\.[0-9]+\\.[0-9]+\\.zip$")) | .browser_download_url' \
             | head -n 1)
@@ -47,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p input
-          gdown --fuzzy "https://drive.google.com/uc?id=${GDRIVE_FILE_ID}" -O input/Settings_10.apk
+          gdown "https://drive.google.com/uc?export=download&id=${GDRIVE_FILE_ID}" -O input/Settings_10.apk
           ls -lh input/Settings_10.apk
           unzip -t input/Settings_10.apk >/dev/null
 
