@@ -45,7 +45,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p input
-          gdown "https://drive.google.com/uc?export=download&id=${GDRIVE_FILE_ID}" -O input/Settings_10.apk
+          FILE_URL="https://drive.google.com/file/d/${GDRIVE_FILE_ID}/view?usp=drivesdk"
+          if ! gdown "$FILE_URL" -O input/Settings_10.apk; then
+            echo "gdown fallback to curl..."
+            curl -fsSL -c /tmp/cookies.txt "https://drive.google.com/uc?export=download&id=${GDRIVE_FILE_ID}" -o /tmp/page.html
+            CONFIRM=$(sed -n 's/.*name="confirm" value="\([^"]*\)".*/\1/p' /tmp/page.html | head -n 1)
+            UUID=$(sed -n 's/.*name="uuid" value="\([^"]*\)".*/\1/p' /tmp/page.html | head -n 1)
+            if [ -n "$CONFIRM" ]; then
+              curl -fsSL -b /tmp/cookies.txt "https://drive.usercontent.google.com/download?id=${GDRIVE_FILE_ID}&export=download&confirm=${CONFIRM}&uuid=${UUID}" -o input/Settings_10.apk
+            else
+              curl -fsSL -b /tmp/cookies.txt "https://drive.usercontent.google.com/download?id=${GDRIVE_FILE_ID}&export=download" -o input/Settings_10.apk
+            fi
+          fi
           ls -lh input/Settings_10.apk
           unzip -t input/Settings_10.apk >/dev/null
 
