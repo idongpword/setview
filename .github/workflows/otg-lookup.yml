@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       search_term:
-        description: 'String or ID to search (e.g. 7f120dc8 or 2131889608)'
+        description: 'Resource ID or string to search (e.g. 0x7f120dc8, 7f120dc8, 2131889608)'
         required: false
-        default: '7f120dc8'
+        default: '0x7f120dc8'
         type: string
 
 jobs:
@@ -15,43 +15,74 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install tools
+      - name: Install dependencies and apktool
         run: |
+          set -e
           sudo apt-get update -qq
-          sudo apt-get install -y -qq jadx jq curl python3-pip
-          pip install -q gdown
+          sudo apt-get install -y -qq default-jre-headless jadx jq curl python3-pip zip unzip
+          pip install -q --break-system-packages gdown
+
+          APKTOOL_JAR=$(curl -s https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
+            | jq -r '.assets[] | select(.name | test("^apktool_.*\\.jar$")) | .browser_download_url' | head -n 1)
+          [ -n "$APKTOOL_JAR" ] || APKTOOL_JAR="https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_2.9.3.jar"
+          curl -fsSL "$APKTOOL_JAR" -o apktool.jar
+          printf '#!/bin/sh\nexec java -jar "%s/apktool.jar" "$@"\n' "$PWD" | sudo tee /usr/local/bin/apktool >/dev/null
+          sudo chmod +x /usr/local/bin/apktool
 
       - name: Download Settings_10.apk from Google Drive
         env:
           GDRIVE_FILE_ID: ${{ secrets.GDRIVE_FILE_ID }}
         run: |
+          set -e
           mkdir -p input
-          gdown --id "$GDRIVE_FILE_ID" -O input/Settings_10.apk
+          gdown --fuzzy "https://drive.google.com/uc?id=${GDRIVE_FILE_ID}" -O input/Settings_10.apk
           ls -lh input/Settings_10.apk
+          unzip -t input/Settings_10.apk >/dev/null
 
-      - name: Decompile with jadx
+      - name: Decode APK resources and Java/Smali
         run: |
-          mkdir -p decompiled
-          jadx -d decompiled input/Settings_10.apk || true
+          mkdir -p decoded_apktool jadx_out
+          apktool d -f -s input/Settings_10.apk -o decoded_apktool || apktool d -f -s -r input/Settings_10.apk -o decoded_apktool
+          jadx -d jadx_out input/Settings_10.apk || true
 
-      - name: Search for password dialog and OTG code
+      - name: Extract OTG controller and resource matches
         run: |
           TERM="${{ github.event.inputs.search_term }}"
           {
-            echo "=== STRING MATCHES FOR: $TERM ==="
-            grep -rn -i -C 25 "$TERM" decompiled/ || echo "No direct literal match found."
-            echo ""
-            echo "=== HEX / DECIMAL ID MATCHES (7f120dc8 / 2131889608) ==="
-            grep -rn -i -C 15 "7f120dc8\|2131889608" decompiled/ || true
-            echo ""
-            echo "=== OTG / USB DEVICE MODE REFERENCES ==="
-            grep -rn -i -C 15 "TYPEC OTG\|USB DEVICE MODE\|dy_usbdev_control\|TypecOtgPreferenceController" decompiled/ || echo "No OTG references found."
-          } > results.txt
-          cat results.txt
+            echo "=== TARGET SEARCH TERM: $TERM ==="
+            grep -rn -i -C 10 "$TERM" decoded_apktool/ jadx_out/ 2>/dev/null || echo "No match for $TERM"
 
-      - name: Upload results.txt to GoFile
+            echo ""
+            echo "=== RESOURCE ID VARIANTS (0x7f120dc8 / 7f120dc8 / 2131889608 / 2131889606..2131889610) ==="
+            grep -rnE -i -C 8 "(0x)?7f120dc[6789a]|213188960[6789]|2131889610" decoded_apktool/ jadx_out/ 2>/dev/null || echo "No ID variant match"
+
+            echo ""
+            echo "=== TYPEC OTG CONTROLLER & STRING MATCHES ==="
+            grep -rnE -i -C 20 "TypecOtgPreferenceController|typec_otg|onPairPassword|dy_usbdev_control|0x7f0d0108|2131427592" decoded_apktool/ jadx_out/ 2>/dev/null || echo "No OTG controller match"
+
+            echo ""
+            echo "=== CANDIDATE PASSWORD / DIALOG STRINGS IN RES VALUES ==="
+            grep -rnE -i -C 3 "otg|password|pwd|usb.*mode|device.*mode" decoded_apktool/res/values*/ 2>/dev/null | head -n 120 || true
+          } > results.txt
+
+          echo "--- RESULTS PREVIEW ---"
+          head -n 200 results.txt
+
+      - name: Upload results artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: otg-search-results
+          path: results.txt
+          if-no-files-found: warn
+
+      - name: Attempt GoFile upload (non-blocking)
         run: |
-          SERVER=$(curl -s https://api.gofile.io/servers | jq -r '.data.servers[0].name')
-          RESPONSE=$(curl -s -F "file=@results.txt" "https://${SERVER}.gofile.io/contents/uploadFile")
-          echo "$RESPONSE" | jq .
-          echo "GoFile Link: $(echo "$RESPONSE" | jq -r '.data.downloadPage')"
+          SERVER=$(curl -s https://api.gofile.io/servers | jq -r '.data.servers[0].name // empty')
+          if [ -n "$SERVER" ]; then
+            RESP=$(curl -s -F "file=@results.txt" "https://${SERVER}.gofile.io/contents/uploadFile")
+            echo "$RESP" | jq . || echo "$RESP"
+            DL=$(echo "$RESP" | jq -r '.data.downloadPage // empty')
+            [ -n "$DL" ] && echo "GoFile Link: $DL"
+          else
+            echo "GoFile server unavailable; use GitHub Actions artifact otg-search-results."
+          fi
