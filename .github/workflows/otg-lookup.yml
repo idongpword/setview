@@ -1,0 +1,52 @@
+name: Inspect Settings APK OTG Password
+
+on:
+  workflow_dispatch:
+    inputs:
+      search_term:
+        description: 'String or ID to search (e.g. 7f120dc8 or 2131889608)'
+        required: false
+        default: '7f120dc8'
+        type: string
+
+jobs:
+  inspect-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Settings_10.apk from release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p input
+          gh release download apk-v1 --repo idongpword/setview --pattern "Settings_10.apk" -D input/
+
+      - name: Install jadx and decompile
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq jadx jq curl
+          mkdir -p decompiled
+          jadx -d decompiled input/Settings_10.apk || true
+
+      - name: Search for password dialog and OTG code
+        run: |
+          TERM="${{ github.event.inputs.search_term }}"
+          {
+            echo "=== STRING MATCHES FOR: $TERM ==="
+            grep -rn -i -C 25 "$TERM" decompiled/ || echo "No direct literal match found."
+            echo ""
+            echo "=== HEX / DECIMAL ID MATCHES (7f120dc8 / 2131889608) ==="
+            grep -rn -i -C 15 "7f120dc8\|2131889608" decompiled/ || true
+            echo ""
+            echo "=== OTG / USB DEVICE MODE REFERENCES ==="
+            grep -rn -i -C 15 "TYPEC OTG\|USB DEVICE MODE\|dy_usbdev_control\|TypecOtgPreferenceController" decompiled/ || echo "No OTG references found."
+          } > results.txt
+          cat results.txt
+
+      - name: Upload results.txt to GoFile
+        run: |
+          SERVER=$(curl -s https://api.gofile.io/servers | jq -r '.data.servers[0].name')
+          RESPONSE=$(curl -s -F "file=@results.txt" "https://${SERVER}.gofile.io/contents/uploadFile")
+          echo "$RESPONSE" | jq .
+          echo "GoFile Link: $(echo "$RESPONSE" | jq -r '.data.downloadPage')"
