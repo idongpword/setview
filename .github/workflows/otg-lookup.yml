@@ -15,17 +15,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Settings_10.apk from release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p input
-          gh release download apk-v1 --repo idongpword/setview --pattern "Settings_10.apk" -D input/
-
-      - name: Install jadx and decompile
+      - name: Install tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq jadx jq curl
+          sudo apt-get install -y -qq jadx jq curl python3-pip
+          pip install -q gdown
+
+      - name: Download Settings_10.apk from Google Drive
+        env:
+          GDRIVE_FILE_ID: ${{ secrets.GDRIVE_FILE_ID }}
+        run: |
+          mkdir -p input
+          gdown --id "$GDRIVE_FILE_ID" -O input/Settings_10.apk
+          ls -lh input/Settings_10.apk
+
+      - name: Decompile with jadx
+        run: |
           mkdir -p decompiled
           jadx -d decompiled input/Settings_10.apk || true
 
